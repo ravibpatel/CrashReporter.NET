@@ -17,6 +17,7 @@ namespace CrashReporterDotNET.DrDump
         public event SendRequestCompletedEventHandler SendRequestCompleted;
 
         private SendRequestState _sendRequestState;
+        private Task<SendAnonymousReportCompletedEventArgs> _anonymousReportTask;
         private readonly HttpClient _httpClient;
         private Uri _serviceUri = new Uri("https://drdump.com/Service/CrashReporterReportUploader.svc");
 
@@ -41,29 +42,22 @@ namespace CrashReporterDotNET.DrDump
             {
                 AnonymousData = new AnonymousData { Exception = exception, ToEmail = toEmail, ApplicationID = applicationId }
             };
-            _ = SendAnonymousReportAsyncCore();
+            _anonymousReportTask = SendAnonymousReportAsyncCore(_sendRequestState);
         }
 
-        private async Task SendAnonymousReportAsyncCore()
+        // The anonymous request may finish before or after the user clicks Send.
+        // Only the explicit full-report operation notifies the dialog.
+        private async Task<SendAnonymousReportCompletedEventArgs> SendAnonymousReportAsyncCore(SendRequestState state)
         {
-            var state = _sendRequestState;
             try
             {
                 var response = await SendAnonymousReportAsync(SendRequestState.GetClientLib(),
                     state.GetApplication(), state.GetExceptionDescription(true)).ConfigureAwait(false);
-                state.SendAnonymousReportResult = new SendAnonymousReportCompletedEventArgs(response, null, false, state);
-
-                if (state.PrivateData != null)
-                    await SendAdditionalDataAsyncCore(null, state).ConfigureAwait(false);
-                else
-                {
-                    if (response is ErrorResponse error) throw new Exception(error.Error);
-                    SendRequestCompleted?.Invoke(this, new SendRequestCompletedEventArgs(response, null, false));
-                }
+                return new SendAnonymousReportCompletedEventArgs(response, null, false, state);
             }
             catch (Exception ex)
             {
-                SendRequestCompleted?.Invoke(this, new SendRequestCompletedEventArgs(null, ex, false));
+                return new SendAnonymousReportCompletedEventArgs(null, ex, false, state);
             }
         }
 
@@ -102,16 +96,15 @@ namespace CrashReporterDotNET.DrDump
                     Screenshot = screenshot
                 };
             }
-            _ = SendAdditionalDataAsyncCore(control, _sendRequestState);
+            _ = SendAdditionalDataAsyncCore(control, _sendRequestState, _anonymousReportTask);
         }
 
-        private async Task SendAdditionalDataAsyncCore(Control control = null, SendRequestState state = null)
+        private async Task SendAdditionalDataAsyncCore(Control control, SendRequestState state, Task<SendAnonymousReportCompletedEventArgs> anonymousReportTask)
         {
-            state = state ?? _sendRequestState;
             SendRequestCompletedEventArgs eventArgs;
             try
             {
-                var completed = state.SendAnonymousReportResult;
+                var completed = await anonymousReportTask.ConfigureAwait(false);
                 if (completed != null && (completed.Error != null || completed.Cancelled))
                 {
                     eventArgs = new SendRequestCompletedEventArgs(null, completed.Error, completed.Cancelled);
@@ -136,7 +129,11 @@ namespace CrashReporterDotNET.DrDump
                 eventArgs = new SendRequestCompletedEventArgs(null, ex, false);
             }
 
-            if (control != null) control.BeginInvoke(SendRequestCompleted, new object[] { this, eventArgs });
+            if (control != null)
+            {
+                if (!control.IsDisposed && control.IsHandleCreated)
+                    control.BeginInvoke(new Action(() => SendRequestCompleted?.Invoke(this, eventArgs)));
+            }
             else SendRequestCompleted?.Invoke(this, eventArgs);
         }
 
@@ -156,7 +153,7 @@ namespace CrashReporterDotNET.DrDump
         private Task<Response> SendAdditionalDataAsync(byte[] context, DetailedExceptionDescription data)
         {
             var body = new XElement(Ns + "SendAdditionalData",
-                new XElement(Ns + "context", context == null ? null : Convert.ToBase64String(context)),
+                NullableElement("context", context == null ? null : Convert.ToBase64String(context)),
                 DetailedExceptionDescriptionElement(data));
             return SendAsync("SendAdditionalData", body);
         }
@@ -169,7 +166,8 @@ namespace CrashReporterDotNET.DrDump
 
             using var content = new StringContent(envelope.ToString(SaveOptions.DisableFormatting), Encoding.UTF8, "application/soap+xml");
             using var request = new HttpRequestMessage(HttpMethod.Post, _serviceUri) { Content = content };
-            request.Headers.Add("SOAPAction", $"{Ns}/IdolSoftware.DoctorDump.CrashReporterGate.CrashReporterReportUploader/{methodName}");
+            content.Headers.ContentType.Parameters.Add(new System.Net.Http.Headers.NameValueHeaderValue(
+                "action", $"\"{Ns}/IdolSoftware.DoctorDump.CrashReporterGate.CrashReporterReportUploader/{methodName}\""));
 
             using var httpResponse = await _httpClient.SendAsync(request).ConfigureAwait(false);
             var xml = await httpResponse.Content.ReadAsStringAsync().ConfigureAwait(false);
@@ -178,7 +176,9 @@ namespace CrashReporterDotNET.DrDump
 
             var document = XDocument.Parse(xml);
             var result = document.Descendants().FirstOrDefault(e => e.Name.LocalName == methodName + "Result");
-            return result == null ? new Response() : ParseResponse(result);
+            if (result == null || (string)result.Attribute(Xsi + "nil") == "true")
+                throw new InvalidOperationException("Doctor Dump did not return a crash report result.");
+            return ParseResponse(result);
         }
 
         private static Response ParseResponse(XElement element)
@@ -210,40 +210,44 @@ namespace CrashReporterDotNET.DrDump
             new XElement(Ns + "V1", value.V1), new XElement(Ns + "V2", value.V2),
             new XElement(Ns + "V3", value.V3), new XElement(Ns + "V4", value.V4));
 
-        private static XElement ApplicationElement(CrashReporterDotNET.com.drdump.Application value) => new XElement(Ns + "app",
-            new XElement(Ns + "ApplicationGUID", value.ApplicationGUID), new XElement(Ns + "AppName", value.AppName),
-            new XElement(Ns + "CompanyName", value.CompanyName), new XElement(Ns + "Email", value.Email),
+        private static XElement NullableElement(string name, object value) =>
+            value == null
+                ? new XElement(Ns + name, new XAttribute(Xsi + "nil", true))
+                : new XElement(Ns + name, value);
+
+        // Data contract member order is defined by the checked-in Doctor Dump XSD.
+        internal static XElement ApplicationElement(CrashReporterDotNET.com.drdump.Application value) => new XElement(Ns + "app",
+            NullableElement("AppName", value.AppName), NullableElement("ApplicationGUID", value.ApplicationGUID),
+            NullableElement("CompanyName", value.CompanyName), NullableElement("Email", value.Email),
+            NullableElement("MainModule", value.MainModule),
             new XElement(Ns + "V1", value.V1), new XElement(Ns + "V2", value.V2),
-            new XElement(Ns + "V3", value.V3), new XElement(Ns + "V4", value.V4),
-            new XElement(Ns + "MainModule", value.MainModule));
+            new XElement(Ns + "V3", value.V3), new XElement(Ns + "V4", value.V4));
 
         private static XElement ExceptionDescriptionElement(ExceptionDescription value) =>
             ExceptionDescriptionElement("exception", value);
 
         private static XElement ExceptionDescriptionElement(string name, ExceptionDescription value) => new XElement(Ns + name,
-            new XElement(Ns + "ClrVersion", value.ClrVersion), new XElement(Ns + "CrashDate", value.CrashDate.ToString("o")),
-            ExceptionInfoElement("Exception", value.Exception), new XElement(Ns + "ExceptionString", value.ExceptionString),
-            new XElement(Ns + "OS", value.OS), new XElement(Ns + "PCID", value.PCID));
+            NullableElement("ClrVersion", value.ClrVersion), new XElement(Ns + "CrashDate", value.CrashDate.ToString("o")),
+            ExceptionInfoElement("Exception", value.Exception), NullableElement("ExceptionString", value.ExceptionString),
+            NullableElement("OS", value.OS), new XElement(Ns + "PCID", value.PCID));
 
-        private static XElement ExceptionInfoElement(string name, ExceptionInfo value)
+        internal static XElement ExceptionInfoElement(string name, ExceptionInfo value)
         {
-            if (value == null) return new XElement(Ns + name);
-            var element = new XElement(Ns + name,
-                new XElement(Ns + "HResult", value.HResult), new XElement(Ns + "Message", value.Message),
-                new XElement(Ns + "Source", value.Source), new XElement(Ns + "StackTrace", value.StackTrace),
-                new XElement(Ns + "Type", value.Type));
-            if (value.InnerException != null)
-                element.Add(ExceptionInfoElement("InnerException", value.InnerException));
-            return element;
+            if (value == null) return NullableElement(name, null);
+            return new XElement(Ns + name,
+                new XElement(Ns + "HResult", value.HResult),
+                ExceptionInfoElement("InnerException", value.InnerException),
+                NullableElement("Message", value.Message), NullableElement("Source", value.Source),
+                NullableElement("StackTrace", value.StackTrace), NullableElement("Type", value.Type));
         }
 
         private static XElement DetailedExceptionDescriptionElement(DetailedExceptionDescription value) =>
             new XElement(Ns + "addInfo",
-                new XElement(Ns + "DeveloperMessage", value.DeveloperMessage),
+                NullableElement("DeveloperMessage", value.DeveloperMessage),
                 ExceptionDescriptionElement("Exception", value.Exception),
-                new XElement(Ns + "PngScreenShot", value.PngScreenShot == null ? null : Convert.ToBase64String(value.PngScreenShot)),
-                new XElement(Ns + "UserDescription", value.UserDescription),
-                new XElement(Ns + "UserEmail", value.UserEmail));
+                NullableElement("PngScreenShot", value.PngScreenShot == null ? null : Convert.ToBase64String(value.PngScreenShot)),
+                NullableElement("UserDescription", value.UserDescription),
+                NullableElement("UserEmail", value.UserEmail));
 
         public class SendRequestCompletedEventArgs : AsyncCompletedEventArgs
         {

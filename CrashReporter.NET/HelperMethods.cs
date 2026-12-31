@@ -1,49 +1,32 @@
 ﻿using System;
-using System.Runtime.InteropServices;
+using System.Diagnostics;
 using Microsoft.Win32;
 
 namespace CrashReporterDotNET
 {
     internal static class HelperMethods
     {
-        [DllImport("kernel32.dll")]
-        static extern IntPtr GetCurrentProcess();
-
-        [DllImport("kernel32.dll")]
-        static extern IntPtr GetModuleHandle(string moduleName);
-
-        [DllImport("kernel32")]
-        static extern IntPtr GetProcAddress(IntPtr hModule, string procName);
-
-        [DllImport("kernel32.dll")]
-        static extern bool IsWow64Process(IntPtr hProcess, out bool wow64Process);
-
-        private static bool Is64BitOperatingSystem()
+        internal static void OpenReportUrl(string reportUrl)
         {
-            // Check if this process is natively an x64 process. If it is, it will only run on x64 environments, thus, the environment must be x64.
-            if (IntPtr.Size == 8)
-                return true;
-            // Check if this process is an x86 process running on an x64 environment.
-            IntPtr moduleHandle = GetModuleHandle("kernel32");
-            if (moduleHandle != IntPtr.Zero)
-            {
-                IntPtr processAddress = GetProcAddress(moduleHandle, "IsWow64Process");
-                if (processAddress != IntPtr.Zero)
-                {
-                    if (IsWow64Process(GetCurrentProcess(), out var result) && result)
-                        return true;
-                }
-            }
+            if (!Uri.TryCreate(reportUrl, UriKind.Absolute, out var uri) ||
+                (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+                return;
 
-            // The environment must be an x86 environment.
-            return false;
+            try
+            {
+                using var process = Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine(ex);
+            }
         }
 
         private static string HKLM_GetString(string key, string value)
         {
             try
             {
-                RegistryKey registryKey = Registry.LocalMachine.OpenSubKey(key);
+                using RegistryKey registryKey = Registry.LocalMachine.OpenSubKey(key);
                 return registryKey?.GetValue(value)?.ToString() ?? String.Empty;
             }
             catch
@@ -70,7 +53,7 @@ namespace CrashReporterDotNET
             string osArchitecture;
             try
             {
-                osArchitecture = Is64BitOperatingSystem() ? "64-bit" : "32-bit";
+                osArchitecture = Environment.Is64BitOperatingSystem ? "64-bit" : "32-bit";
             }
             catch (Exception)
             {

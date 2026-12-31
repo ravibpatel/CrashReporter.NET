@@ -1,0 +1,27 @@
+name: .NET 10 build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Restore
+        run: dotnet restore CrashReporter.NET.sln
+      - name: Build
+        run: dotnet build CrashReporter.NET.sln --configuration Release --no-restore
+      - name: Offline smoke tests
+        run: dotnet run --project CrashReporterTest/CrashReporterTest.csproj --configuration Release --no-build -- --smoke-test
+      - name: Pack library
+        run: dotnet pack CrashReporter.NET/CrashReporter.NET.csproj --configuration Release --no-build --output artifacts

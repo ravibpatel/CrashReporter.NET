@@ -130,7 +130,9 @@ namespace CrashReporterDotNET
         /// <summary>
         /// Save the exception to the user's temporary directory for later retry.
         /// </summary>
-        public void SaveFailedReport()
+        public void SaveFailedReport() => SaveFailedReport(IncludeScreenshot);
+
+        internal void SaveFailedReport(bool includeScreenshot)
         {
             var fileName = $"failed-report-{DateTime.Now.ToString("yyyy-MM-ddTHH_mm_ss")}.json";
             var fileInfo = new FileInfo(Path.Combine(tempDirectory.FullName, fileName));
@@ -139,7 +141,7 @@ namespace CrashReporterDotNET
             var savedReport = new
             {
                 ExceptionMessage = Exception?.ToString(),
-                ScreenShot = ScreenShotBinary
+                ScreenShot = includeScreenshot ? ScreenShotBinary : null
             };
             File.WriteAllText(fileInfo.FullName, JsonSerializer.Serialize(savedReport));
         }
@@ -179,8 +181,8 @@ namespace CrashReporterDotNET
             {
                 try
                 {
-                    File.WriteAllBytes(Path.Combine(tempDirectory.FullName, "screenshot.png"), ScreenShotBinary = failedReport.ScreenShot);
-                    SendSilently(failedReport.Exception);
+                    ScreenShotBinary = failedReport.ScreenShot;
+                    Send(failedReport.Exception, true, captureScreenshot: false);
                     failedReportsSent++;
                     failedReport.FileInfo.Delete();
                 }
@@ -193,7 +195,7 @@ namespace CrashReporterDotNET
             return failedReportsSent > 0;
         }
 
-        private LoadFailedReportResult SelectFailedReport(FileInfo fileInfo)
+        internal static LoadFailedReportResult SelectFailedReport(FileInfo fileInfo)
         {
             try
             {
@@ -203,13 +205,17 @@ namespace CrashReporterDotNET
                     ? messageElement.GetString()
                     : "A previously failed crash report could not be restored.";
                 byte[] screenShot = null;
-                if (root.TryGetProperty("ScreenShot", out var screenShotElement)
-                    && screenShotElement.ValueKind == JsonValueKind.Array)
+                if (root.TryGetProperty("ScreenShot", out var screenShotElement))
                 {
-                    var bytes = new List<byte>();
-                    foreach (var value in screenShotElement.EnumerateArray())
-                        bytes.Add(value.GetByte());
-                    screenShot = bytes.ToArray();
+                    if (screenShotElement.ValueKind == JsonValueKind.String)
+                        screenShot = screenShotElement.GetBytesFromBase64();
+                    else if (screenShotElement.ValueKind == JsonValueKind.Array)
+                    {
+                        var bytes = new List<byte>();
+                        foreach (var value in screenShotElement.EnumerateArray())
+                            bytes.Add(value.GetByte());
+                        screenShot = bytes.ToArray();
+                    }
                 }
 
                 return new LoadFailedReportResult
@@ -244,11 +250,13 @@ namespace CrashReporterDotNET
             Send(exception, Silent);
         }
 
-        private void Send(Exception exception, bool silent)
+        private void Send(Exception exception, bool silent, bool captureScreenshot = true)
         {
+            ArgumentNullException.ThrowIfNull(exception);
             Exception = exception;
+            _doctorDumpService = null;
 
-            var mainAssembly = Assembly.GetEntryAssembly();
+            var mainAssembly = Assembly.GetEntryAssembly() ?? Assembly.GetExecutingAssembly();
             string appTitle = null;
             var attributes = mainAssembly.GetCustomAttributes(typeof(AssemblyTitleAttribute), true);
             if (attributes.Length > 0)
@@ -258,16 +266,20 @@ namespace CrashReporterDotNET
 
             ApplicationTitle = !string.IsNullOrEmpty(appTitle) ? appTitle : mainAssembly.GetName().Name;
             ApplicationVersion = mainAssembly.GetName().Version.ToString();
-            try
+            if (captureScreenshot)
             {
-                if (CaptureScreen)
-                    ScreenShotBinary = CaptureScreenshot.CaptureScreen(ImageFormat.Png);
-                else
-                    ScreenShotBinary = CaptureScreenshot.CaptureActiveWindow(ImageFormat.Png);
-            }
-            catch (Exception e)
-            {
-                Debug.Write(e.Message);
+                ScreenShotBinary = null;
+                try
+                {
+                    if (CaptureScreen)
+                        ScreenShotBinary = CaptureScreenshot.CaptureScreen(ImageFormat.Png);
+                    else
+                        ScreenShotBinary = CaptureScreenshot.CaptureActiveWindow(ImageFormat.Png);
+                }
+                catch (Exception e)
+                {
+                    Debug.Write(e.Message);
+                }
             }
             
             if (!AnalyzeWithDoctorDump)
@@ -590,14 +602,14 @@ namespace CrashReporterDotNET
                 if (DoctorDumpSettings != null && DoctorDumpSettings.OpenReportInBrowser)
                 {
                     if (!string.IsNullOrEmpty(reportUrl))
-                        Process.Start(reportUrl);
+                        HelperMethods.OpenReportUrl(reportUrl);
                 }
             }
         }
 
         #endregion
         [Serializable]
-        private struct LoadFailedReportResult
+        internal struct LoadFailedReportResult
         {
             public Exception Exception;
             public byte[] ScreenShot;

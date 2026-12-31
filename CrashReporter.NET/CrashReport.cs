@@ -1,9 +1,7 @@
 ﻿using System;
 using System.ComponentModel;
-using System.Diagnostics;
 using System.Globalization;
 using System.IO;
-using System.Net.Sockets;
 using System.Text.RegularExpressions;
 using System.Windows.Forms;
 using CrashReporterDotNET.DrDump;
@@ -36,7 +34,7 @@ namespace CrashReporterDotNET
                 pictureBoxScreenshot.Show();
             }
 
-            if (_reportCrash.DoctorDumpSettings != null &&
+            if (_reportCrash.AnalyzeWithDoctorDump && _reportCrash.DoctorDumpSettings != null &&
                 _reportCrash.DoctorDumpSettings.SendAnonymousReportSilently)
                 _reportCrash.SendAnonymousReport(SendRequestCompleted);
 
@@ -46,6 +44,7 @@ namespace CrashReporterDotNET
             }
         }
 
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Visible)]
         public sealed override string Text
         {
             get => base.Text;
@@ -105,19 +104,22 @@ namespace CrashReporterDotNET
                 }
             }
 
-            try
+            using var progressDialog = new ProgressDialog();
+            _progressDialog = progressDialog;
+            progressDialog.Shown += (s, args) =>
             {
-                _reportCrash.SendReport(checkBoxIncludeScreenshot.Checked, SendRequestCompleted,
-                    SmtpClientSendCompleted,
-                    this, from, textBoxUserMessage.Text.Trim());
-
-                _progressDialog = new ProgressDialog();
-                _progressDialog.ShowDialog();
-            }
-            catch (SocketException exception)
-            {
-                ReportFailure(exception);
-            }
+                try
+                {
+                    _reportCrash.SendReport(checkBoxIncludeScreenshot.Checked, SendRequestCompleted,
+                        SmtpClientSendCompleted, this, from, textBoxUserMessage.Text.Trim());
+                }
+                catch (Exception exception)
+                {
+                    ReportFailure(exception);
+                }
+            };
+            progressDialog.ShowDialog(this);
+            _progressDialog = null;
         }
 
         private void ButtonSaveClick(object sender, EventArgs e)
@@ -150,9 +152,9 @@ namespace CrashReporterDotNET
 
         private void SendRequestCompleted(object sender, DrDumpService.SendRequestCompletedEventArgs e)
         {
-            if (e.Error != null)
+            if (e.Cancelled || e.Error != null)
             {
-                ReportFailure(e.Error);
+                ReportFailure(e.Error ?? new OperationCanceledException());
             }
             else
             {
@@ -160,8 +162,8 @@ namespace CrashReporterDotNET
 
                 if (_reportCrash.DoctorDumpSettings != null && _reportCrash.DoctorDumpSettings.OpenReportInBrowser)
                 {
-                    if (!string.IsNullOrEmpty(e.Result.UrlToProblem))
-                        Process.Start(e.Result.UrlToProblem);
+                    if (!string.IsNullOrEmpty(e.Result?.UrlToProblem))
+                        HelperMethods.OpenReportUrl(e.Result.UrlToProblem);
                 }
             }
         }
@@ -180,7 +182,7 @@ namespace CrashReporterDotNET
 
         private void ReportSuccess()
         {
-            _progressDialog.Close();
+            _progressDialog?.Close();
             MessageBox.Show(
                 string.Format(Resources.MessageSentMessage,
                     _reportCrash.ApplicationTitle, _reportCrash.ApplicationVersion),
@@ -192,7 +194,7 @@ namespace CrashReporterDotNET
         private void ReportFailure(Exception exception)
         {
             // Save crash report for later retry.
-            _reportCrash.SaveFailedReport();
+            _reportCrash.SaveFailedReport(checkBoxIncludeScreenshot.Checked);
             _progressDialog?.Close();
             MessageBox.Show(exception.Message, exception.ToString(), MessageBoxButtons.OK, MessageBoxIcon.Error);
         }

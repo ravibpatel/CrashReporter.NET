@@ -6,6 +6,10 @@
     <AssemblyName>CrashReporter.NET</AssemblyName>
     <PackageId>CrashReporter.NET.Official</PackageId>
     <Version>1.6.0</Version>
+    <Description>Crash reporting for Windows desktop applications targeting .NET 10.</Description>
+    <Authors>RBSoft</Authors>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <RepositoryUrl>https://github.com/trparky/CrashReporter.NET</RepositoryUrl>
     <Nullable>disable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
@@ -18,7 +22,4 @@
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|AnyCPU'">
     <NoWarn>1701;1702;CA1416;MSB3568;CS1591</NoWarn>
   </PropertyGroup>
-  <ItemGroup>
-    <Compile Remove="Web References\**\*.cs" />
-  </ItemGroup>
 </Project>

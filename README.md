@@ -1,14 +1,18 @@
 # CrashReporter.NET
 
-[![AppVeyor branch](https://img.shields.io/appveyor/ci/gruntjs/grunt/master.svg)](https://ci.appveyor.com/project/ravibpatel/crashreporter-net)
+Send crash reports from Windows desktop applications using .NET 10 (WinForms or WPF) directly to your email inbox with exception reports, stack traces and optional screenshots.
 
-Send crash reports of your classic desktop application developed using .NET Framework directly to your mail's inbox with full exception report, stack trace and screenshot.
+## Building
 
-## The nuget package  [![NuGet](https://img.shields.io/nuget/v/CrashReporter.NET.Official.svg)](https://www.nuget.org/packages/CrashReporter.NET.Official/) [![NuGet](https://img.shields.io/nuget/dt/CrashReporter.NET.Official.svg)](https://www.nuget.org/packages/CrashReporter.NET.Official/)
+Install the .NET 10 SDK and Windows Desktop development tools on Windows. All three projects target `net10.0-windows10.0.19041.0` (Windows 10 version 2004 or later).
 
-````powershell
-PM> Install-Package CrashReporter.NET.Official
-````
+```powershell
+dotnet build CrashReporter.NET.sln --configuration Release
+dotnet run --project CrashReporterTest/CrashReporterTest.csproj --configuration Release --no-build -- --smoke-test
+dotnet pack CrashReporter.NET/CrashReporter.NET.csproj --configuration Release --no-build --output artifacts
+```
+
+The smoke tests run locally without contacting Doctor Dump or an SMTP server. The library can also be referenced directly from your WinForms or WPF project. The upstream NuGet package is not updated by this repository's build.
 
 ## How it works
 
@@ -44,11 +48,11 @@ static class Program
             ShowScreenshotTab = true,
             IncludeScreenshot = false,
             #region Optional Configuration
-            WebProxy = new WebProxy("Web proxy address, if needed"),
+            // WebProxy = new WebProxy("Web proxy address, if needed"),
             AnalyzeWithDoctorDump = true,
             DoctorDumpSettings = new DoctorDumpSettings
             {
-                ApplicationID = new Guid("Application ID you received from DrDump.com"),
+                // ApplicationID = new Guid("Application ID you received from DrDump.com"),
                 OpenReportInBrowser = true
             }
             #endregion
@@ -224,7 +228,7 @@ reportCrash.CaptureScreen = true;
 You can use the SMTP server instead of DrDump service to send crash reports as shown below.
 
 ````csharp
-var reportCrash = new ReportCrash
+var reportCrash = new ReportCrash("Email address where you want receive crash reports")
 {
     AnalyzeWithDoctorDump = false,
     SmtpHost = "smtp.gmail.com",
