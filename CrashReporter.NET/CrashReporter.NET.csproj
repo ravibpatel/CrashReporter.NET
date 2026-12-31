@@ -17,9 +17,9 @@
     <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|AnyCPU'">
-    <NoWarn>1701;1702;CA1416;MSB3568;CS1591</NoWarn>
+    <NoWarn>1701;1702;MSB3568;CS1591</NoWarn>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|AnyCPU'">
-    <NoWarn>1701;1702;CA1416;MSB3568;CS1591</NoWarn>
+    <NoWarn>1701;1702;MSB3568;CS1591</NoWarn>
   </PropertyGroup>
 </Project>
